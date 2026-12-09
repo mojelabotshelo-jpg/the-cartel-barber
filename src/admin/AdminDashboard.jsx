@@ -62,7 +62,7 @@ function addDays(dateStringValue, days) {
 }
 
 function formatDate(value, options = { day: "numeric", month: "short", year: "numeric" }) {
-  if (!value) return "—";
+  if (!value) return "â€”";
   return new Intl.DateTimeFormat("en-ZA", {
     ...options,
     timeZone: "Africa/Johannesburg",
@@ -70,14 +70,14 @@ function formatDate(value, options = { day: "numeric", month: "short", year: "nu
 }
 
 function formatTime(value) {
-  return typeof value === "string" ? value.slice(0, 5) : "—";
+  return typeof value === "string" ? value.slice(0, 5) : "â€”";
 }
 
 function formatMoney(value) {
   const amount = Number(value);
   return Number.isFinite(amount)
     ? new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 2 }).format(amount)
-    : "—";
+    : "â€”";
 }
 
 function startOfWeek(value) {
@@ -481,6 +481,43 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
     }
   };
 
+  const deleteAppointment = async (appointment) => {
+    if (!supabase || savingAppointmentId) return;
+
+    const confirmed = window.confirm(
+      `Permanently delete the appointment for ${appointment.full_name} on ${formatDate(appointment.appointment_date)}? This cannot be undone.`
+    );
+
+    if (!confirmed) return;
+
+    setSavingAppointmentId(appointment.id);
+
+    try {
+      const { data, error } = await supabase
+        .from("appointments")
+        .delete()
+        .eq("id", appointment.id)
+        .select("id")
+        .maybeSingle();
+
+      if (error || !data) {
+        showNotice(
+          error?.code === "42501"
+            ? "Delete denied. Confirm this account has barber admin access and the admin delete migration is applied."
+            : "Appointment deletion failed. Refresh and try again.",
+          "error"
+        );
+      } else {
+        setAppointments((items) => items.filter((item) => item.id !== appointment.id));
+        setSelectedAppointmentId((current) => current === appointment.id ? null : current);
+        showNotice("Appointment permanently deleted.");
+      }
+    } catch {
+      showNotice("Could not reach Supabase to delete the appointment. Check your connection and try again.", "error");
+    } finally {
+      setSavingAppointmentId(null);
+    }
+  };
   const saveAppointmentSchedule = async (appointment, date, time) => {
     if (!supabase || savingAppointmentId) return false;
     setSavingAppointmentId(appointment.id);
@@ -600,7 +637,7 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
   }
 
   if (!authReady || checkingAdmin) {
-    return <div className="ba-auth-page"><div className="ba-auth-card ba-auth-card--loading"><span className="ba-spinner" /><p>Verifying secure barber access…</p></div></div>;
+    return <div className="ba-auth-page"><div className="ba-auth-card ba-auth-card--loading"><span className="ba-spinner" /><p>Verifying secure barber accessâ€¦</p></div></div>;
   }
 
   if (!session || !adminVerified) {
@@ -608,13 +645,13 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
       <button className="ba-back-link" onClick={onClose}><ChevronLeft size={17} /> Back to The Cartel Barber</button>
       <form className="ba-auth-card" onSubmit={handleLogin}>
         <BrandMark />
-        <span className="ba-eyebrow">THE BARBER’S DESK</span>
+        <span className="ba-eyebrow">THE BARBERâ€™S DESK</span>
         <h1>Welcome back.</h1>
         <p>Sign in with your authorised salon administrator account.</p>
         <label>Email address<input type="email" autoComplete="username" required value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} /></label>
         <label>Password<input type="password" autoComplete="current-password" required value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} /></label>
         {loginError && <p className="ba-form-error" role="alert">{loginError}</p>}
-        <button className="ba-button" type="submit" disabled={loginBusy}>{loginBusy ? "Checking access…" : "Sign in securely"}<ArrowUpRight size={16} /></button>
+        <button className="ba-button" type="submit" disabled={loginBusy}>{loginBusy ? "Checking accessâ€¦" : "Sign in securely"}<ArrowUpRight size={16} /></button>
         <div className="ba-auth-foot"><ShieldCheck size={15} /> Access is verified by Supabase Auth and database RLS.</div>
       </form>
     </div>;
@@ -655,7 +692,7 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
 
       <main className="ba-content">
         <div className="ba-page-heading">
-          <div><span className="ba-eyebrow">YOUR STUDIO · {formatDate(today, { day: "numeric", month: "long", year: "numeric" })}</span><h1>{activePage === "overview" ? "Studio overview" : currentPage.label}</h1><p>Appointment management for The Cartel Barber.</p></div>
+          <div><span className="ba-eyebrow">YOUR STUDIO Â· {formatDate(today, { day: "numeric", month: "long", year: "numeric" })}</span><h1>{activePage === "overview" ? "Studio overview" : currentPage.label}</h1><p>Appointment management for The Cartel Barber.</p></div>
           <div className="ba-heading-actions">
             {lastUpdated && <span className="ba-last-updated">Updated {new Intl.DateTimeFormat("en-ZA", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Johannesburg" }).format(lastUpdated)}</span>}
             {activePage === "appointments" && <button className="ba-button ba-button--small" onClick={() => { setServiceDraft(null); goToPage("appointments"); }}><CalendarDays size={15} /> Manage bookings</button>}
@@ -665,7 +702,7 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
         {dataError && <div className="ba-alert ba-alert--error" role="alert"><span>{dataError}</span><button onClick={() => loadData()}><RefreshCw size={15} /> Retry</button></div>}
         {notice && <div className={`ba-toast ba-toast--${notice.type}`} role="status">{notice.type === "success" ? <Check size={16} /> : <X size={16} />}{notice.message}<button onClick={() => setNotice(null)} aria-label="Dismiss message"><X size={15} /></button></div>}
 
-        {loading && appointments.length === 0 && <div className="ba-loading-state"><span className="ba-spinner" />Loading live Supabase records…</div>}
+        {loading && appointments.length === 0 && <div className="ba-loading-state"><span className="ba-spinner" />Loading live Supabase recordsâ€¦</div>}
 
         {activePage === "overview" && <section className="ba-page-section">
           <div className="ba-stat-grid">
@@ -695,7 +732,7 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
             <section className="ba-panel">
               <div className="ba-panel-heading"><div><h2>Recent activity</h2><p>Latest booking updates</p></div><Clock3 size={18} /></div>
               {recentAppointments.length === 0 ? <EmptyState title="No activity yet" copy="Appointment activity will appear as customers book." /> : <div className="ba-activity-list">
-                {recentAppointments.map((item) => <div className="ba-activity-item" key={item.id}><i className={`ba-activity-dot ba-activity-dot--${item.status}`} /><div><b>{item.full_name}</b><span>{item.service?.name || "Barber service"} · {item.status}</span></div><small>{formatDate(item.appointment_date, { day: "numeric", month: "short" })}</small></div>)}
+                {recentAppointments.map((item) => <div className="ba-activity-item" key={item.id}><i className={`ba-activity-dot ba-activity-dot--${item.status}`} /><div><b>{item.full_name}</b><span>{item.service?.name || "Barber service"} Â· {item.status}</span></div><small>{formatDate(item.appointment_date, { day: "numeric", month: "short" })}</small></div>)}
               </div>}
             </section>
           </div>
@@ -708,23 +745,23 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
             <label className="ba-filter-select"><span>Date</span><input type="date" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} /></label>
             {(search || statusFilter !== "all" || dateFilter) && <button className="ba-clear-filters" onClick={() => { setSearch(""); setStatusFilter("all"); setDateFilter(""); }}>Clear filters</button>}
           </div>
-          <div className="ba-results-meta"><span>{filteredAppointments.length} appointment{filteredAppointments.length === 1 ? "" : "s"}</span><span>{loading ? "Updating…" : "Live records"}</span></div>
+          <div className="ba-results-meta"><span>{filteredAppointments.length} appointment{filteredAppointments.length === 1 ? "" : "s"}</span><span>{loading ? "Updatingâ€¦" : "Live records"}</span></div>
           {filteredAppointments.length === 0 ? <EmptyState title={appointments.length ? "No matching appointments" : "No appointments yet"} copy={appointments.length ? "Try changing the search or filters." : "New customer bookings will appear here automatically."} />
             : <div className="ba-table-wrap"><table className="ba-appointments-table">
               <thead><tr><th>Appointment</th><th>Customer</th><th>Service</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>{filteredAppointments.map((item) => <tr key={item.id}>
-                <td data-label="Date & time"><b>{formatDate(item.appointment_date, { day: "numeric", month: "short", year: "numeric" })}</b><span>{formatTime(item.appointment_time)}{appointmentEnd(item, item.service) ? `–${appointmentEnd(item, item.service)}` : ""}</span></td>
-                <td data-label="Customer"><b>{item.full_name}</b><span>{item.phone} · {item.email}</span></td>
-                <td data-label="Service"><b>{item.service?.name || "Service"}</b><span>{formatMoney(item.service?.price)}{item.duration_minutes ? ` · ${item.duration_minutes} min` : ""}</span></td>
+                <td data-label="Date & time"><b>{formatDate(item.appointment_date, { day: "numeric", month: "short", year: "numeric" })}</b><span>{formatTime(item.appointment_time)}{appointmentEnd(item, item.service) ? `â€“${appointmentEnd(item, item.service)}` : ""}</span></td>
+                <td data-label="Customer"><b>{item.full_name}</b><span>{item.phone} Â· {item.email}</span></td>
+                <td data-label="Service"><b>{item.service?.name || "Service"}</b><span>{formatMoney(item.service?.price)}{item.duration_minutes ? ` Â· ${item.duration_minutes} min` : ""}</span></td>
                 <td data-label="Status"><StatusBadge status={item.status} /></td>
-                <td data-label="Actions"><div className="ba-row-actions"><button title="View details" onClick={() => setSelectedAppointmentId(item.id)}>Details</button>{item.status === "pending" && <button title="Confirm" disabled={savingAppointmentId === item.id} onClick={() => updateAppointmentStatus(item, "confirmed")}>Confirm</button>}{item.status === "pending" && <button title="Reject" disabled={savingAppointmentId === item.id} onClick={() => updateAppointmentStatus(item, "rejected")}>Reject</button>}{item.status === "confirmed" && <button title="Mark completed" disabled={savingAppointmentId === item.id} onClick={() => updateAppointmentStatus(item, "completed")}>Complete</button>}{["pending", "confirmed"].includes(item.status) && <button title="Cancel" disabled={savingAppointmentId === item.id} onClick={() => updateAppointmentStatus(item, "cancelled")}>Cancel</button>}</div></td>
+                <td data-label="Actions"><div className="ba-row-actions"><button title="View details" onClick={() => setSelectedAppointmentId(item.id)}>Details</button><button title="Permanently delete appointment" disabled={savingAppointmentId === item.id} onClick={() => deleteAppointment(item)}>Delete</button>{item.status === "pending" && <button title="Confirm" disabled={savingAppointmentId === item.id} onClick={() => updateAppointmentStatus(item, "confirmed")}>Confirm</button>}{item.status === "pending" && <button title="Reject" disabled={savingAppointmentId === item.id} onClick={() => updateAppointmentStatus(item, "rejected")}>Reject</button>}{item.status === "confirmed" && <button title="Mark completed" disabled={savingAppointmentId === item.id} onClick={() => updateAppointmentStatus(item, "completed")}>Complete</button>}{["pending", "confirmed"].includes(item.status) && <button title="Cancel" disabled={savingAppointmentId === item.id} onClick={() => updateAppointmentStatus(item, "cancelled")}>Cancel</button>}</div></td>
               </tr>)}</tbody>
             </table></div>}
         </section>}
 
         {activePage === "calendar" && <section className="ba-page-section">
           <div className="ba-calendar-toolbar">
-            <div className="ba-calendar-nav"><button onClick={() => setCalendarCursor((value) => changeCalendarCursor(value, calendarView, -1))} aria-label="Previous period"><ChevronLeft size={18} /></button><button onClick={() => setCalendarCursor(today)} className="ba-today-button">Today</button><button onClick={() => setCalendarCursor((value) => changeCalendarCursor(value, calendarView, 1))} aria-label="Next period"><ChevronRight size={18} /></button><h2>{calendarView === "day" ? formatDate(calendarCursor) : calendarView === "month" ? formatDate(calendarCursor, { month: "long", year: "numeric" }) : `${formatDate(startOfWeek(calendarCursor), { day: "numeric", month: "short" })} – ${formatDate(addDays(startOfWeek(calendarCursor), 6), { day: "numeric", month: "short", year: "numeric" })}`}</h2></div>
+            <div className="ba-calendar-nav"><button onClick={() => setCalendarCursor((value) => changeCalendarCursor(value, calendarView, -1))} aria-label="Previous period"><ChevronLeft size={18} /></button><button onClick={() => setCalendarCursor(today)} className="ba-today-button">Today</button><button onClick={() => setCalendarCursor((value) => changeCalendarCursor(value, calendarView, 1))} aria-label="Next period"><ChevronRight size={18} /></button><h2>{calendarView === "day" ? formatDate(calendarCursor) : calendarView === "month" ? formatDate(calendarCursor, { month: "long", year: "numeric" }) : `${formatDate(startOfWeek(calendarCursor), { day: "numeric", month: "short" })} â€“ ${formatDate(addDays(startOfWeek(calendarCursor), 6), { day: "numeric", month: "short", year: "numeric" })}`}</h2></div>
             <div className="ba-view-switch">{["day", "week", "month"].map((view) => <button key={view} className={calendarView === view ? "is-active" : ""} onClick={() => setCalendarView(view)}>{view}</button>)}</div>
           </div>
           <CalendarGrid
@@ -755,7 +792,7 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
               <label className="ba-service-active"><input type="checkbox" checked={Boolean(serviceDraft.active)} onChange={(event) => setServiceDraft((item) => ({ ...item, active: event.target.checked }))} /> Active on the booking menu</label>
               <label className="ba-service-description">Description<textarea rows="3" maxLength="500" value={serviceDraft.description} onChange={(event) => setServiceDraft((item) => ({ ...item, description: event.target.value }))} /></label>
             </div>
-            <div className="ba-form-actions"><button type="button" className="ba-button ba-button--secondary" onClick={() => setServiceDraft(null)}>Discard</button><button type="submit" className="ba-button" disabled={savingService}>{savingService ? "Saving…" : "Save service"}</button></div>
+            <div className="ba-form-actions"><button type="button" className="ba-button ba-button--secondary" onClick={() => setServiceDraft(null)}>Discard</button><button type="submit" className="ba-button" disabled={savingService}>{savingService ? "Savingâ€¦" : "Save service"}</button></div>
           </form>}
           {services.length === 0 ? <EmptyState title="No services loaded" copy="Refresh the dashboard or check administrator permissions." />
             : <div className="ba-service-grid">{services.map((service) => <article className={`ba-service-card ${!service.active ? "is-inactive" : ""}`} key={service.id}>
@@ -827,7 +864,7 @@ function BrandMark({ compact = false }) {
 function AppointmentCompact({ appointment, onClick }) {
   return <button className="ba-compact-appointment" onClick={onClick}>
     <span className="ba-compact-date"><b>{formatDate(appointment.appointment_date, { day: "numeric" })}</b><small>{formatDate(appointment.appointment_date, { month: "short" })}</small></span>
-    <span className="ba-compact-info"><b>{appointment.full_name}</b><small>{appointment.service?.name || "Barber service"} · {formatTime(appointment.appointment_time)}</small></span>
+    <span className="ba-compact-info"><b>{appointment.full_name}</b><small>{appointment.service?.name || "Barber service"} Â· {formatTime(appointment.appointment_time)}</small></span>
     <StatusBadge status={appointment.status} />
   </button>;
 }
@@ -877,7 +914,7 @@ function CalendarGrid({ appointments, dates, view, cursor, onSelect }) {
 }
 
 function CalendarAppointment({ appointment, onSelect, compact = false }) {
-  return <button className={`ba-calendar-event ba-calendar-event--${appointment.status} ${compact ? "is-compact" : ""}`} onClick={() => onSelect(appointment)} title={`${formatTime(appointment.appointment_time)} · ${appointment.full_name}`}>
+  return <button className={`ba-calendar-event ba-calendar-event--${appointment.status} ${compact ? "is-compact" : ""}`} onClick={() => onSelect(appointment)} title={`${formatTime(appointment.appointment_time)} Â· ${appointment.full_name}`}>
     <b>{formatTime(appointment.appointment_time)}</b><span>{appointment.full_name}</span>{!compact && <small>{appointment.service?.name || "Barber service"}</small>}
   </button>;
 }
@@ -900,9 +937,9 @@ function AppointmentDetails({ appointment, saving, onClose, onStatus, onReschedu
       <button className="ba-modal-close" onClick={onClose} aria-label="Close appointment details"><X size={19} /></button>
       <span className="ba-eyebrow">APPOINTMENT DETAILS</span>
       <div className="ba-detail-title-row"><h2 id="ba-detail-title">{appointment.full_name}</h2><StatusBadge status={appointment.status} /></div>
-      <div className="ba-detail-service"><Scissors size={17} /><span><b>{appointment.service?.name || "Barber service"}</b><small>{formatMoney(appointment.service?.price)}{serviceDuration ? ` · ${serviceDuration} minutes` : ""}</small></span></div>
+      <div className="ba-detail-service"><Scissors size={17} /><span><b>{appointment.service?.name || "Barber service"}</b><small>{formatMoney(appointment.service?.price)}{serviceDuration ? ` Â· ${serviceDuration} minutes` : ""}</small></span></div>
       <div className="ba-detail-grid">
-        <div><small>DATE & TIME</small><b>{formatDate(appointment.appointment_date)} · {formatTime(appointment.appointment_time)}{appointmentEnd(appointment, appointment.service) ? `–${appointmentEnd(appointment, appointment.service)}` : ""}</b></div>
+        <div><small>DATE & TIME</small><b>{formatDate(appointment.appointment_date)} Â· {formatTime(appointment.appointment_time)}{appointmentEnd(appointment, appointment.service) ? `â€“${appointmentEnd(appointment, appointment.service)}` : ""}</b></div>
         <div><small>PHONE</small><a href={`tel:${appointment.phone}`}><Phone size={14} />{appointment.phone}</a></div>
         <div><small>EMAIL</small><a href={`mailto:${appointment.email}`}><Mail size={14} />{appointment.email}</a></div>
         <div><small>BOOKING ID</small><b className="ba-mono-id">{appointment.id}</b></div>
@@ -911,7 +948,7 @@ function AppointmentDetails({ appointment, saving, onClose, onStatus, onReschedu
       {["pending", "confirmed"].includes(appointment.status) && <form className="ba-reschedule-form" onSubmit={saveSchedule}>
         <strong>Reschedule</strong>
         <div><label>Date<input type="date" required min={localDateString()} value={date} onChange={(event) => setDate(event.target.value)} /></label><label>Time<input type="time" required step="3600" min="09:00" max="17:00" value={time} onChange={(event) => setTime(event.target.value)} /></label></div>
-        <button type="submit" className="ba-button ba-button--secondary" disabled={saving || rescheduling}>{rescheduling ? "Saving…" : "Save schedule"}</button>
+        <button type="submit" className="ba-button ba-button--secondary" disabled={saving || rescheduling}>{rescheduling ? "Savingâ€¦" : "Save schedule"}</button>
       </form>}
       <div className="ba-detail-actions">
         {appointment.status === "pending" && <><button className="ba-button" disabled={saving} onClick={() => onStatus("confirmed")}><Check size={15} /> Confirm</button><button className="ba-button ba-button--secondary" disabled={saving} onClick={() => onStatus("rejected")}>Reject</button></>}
@@ -931,7 +968,7 @@ function CustomerHistory({ customer, onClose }) {
       <div className="ba-customer-contact"><a href={`tel:${customer.phone}`}><Phone size={15} />{customer.phone}</a><a href={`mailto:${customer.email}`}><Mail size={15} />{customer.email}</a></div>
       <div className="ba-customer-counts"><div><b>{customer.appointments.length}</b><span>Total appointments</span></div><div><b>{customer.upcomingCount}</b><span>Upcoming</span></div></div>
       <h3>Appointment history</h3>
-      <div className="ba-customer-history">{customer.appointments.length ? customer.appointments.map((item) => <div key={item.id}><span><b>{formatDate(item.appointment_date)}</b><small>{formatTime(item.appointment_time)} · {item.service?.name || "Barber service"}</small></span><StatusBadge status={item.status} /></div>) : <p>No appointments recorded.</p>}</div>
+      <div className="ba-customer-history">{customer.appointments.length ? customer.appointments.map((item) => <div key={item.id}><span><b>{formatDate(item.appointment_date)}</b><small>{formatTime(item.appointment_time)} Â· {item.service?.name || "Barber service"}</small></span><StatusBadge status={item.status} /></div>) : <p>No appointments recorded.</p>}</div>
     </section>
   </div>;
 }

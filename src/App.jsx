@@ -4,7 +4,7 @@ import {
   Clock3, MapPin, Menu, MessageCircle, Scissors, ShieldCheck,
   Sparkles, Star, X,
 } from "lucide-react";
-import { isDevelopmentSupabaseProject, supabase } from "./supabase.js";
+import { supabase } from "./supabase.js";
 const newFadeBack = "/assets/fade-back.jpeg";
 const newFadeSide = "/assets/fade-side.jpeg";
 const newFadeAngle = "/assets/fade-angle.jpeg";
@@ -12,17 +12,6 @@ const newFadeAngle = "/assets/fade-angle.jpeg";
 const AdminDashboard = lazy(() => import("./admin/AdminDashboard.jsx"));
 
 const asset = (file) => `/assets/${file}`;
-const requiresTurnstile = !isDevelopmentSupabaseProject;
-const developmentTurnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY_DEV
-  || import.meta.env.VITE_TURNSTILE_SITE_KEY
-  || "1x00000000000000000000AA";
-const turnstileSiteKey = requiresTurnstile
-  ? import.meta.env.DEV
-    ? developmentTurnstileSiteKey
-    : import.meta.env.VITE_TURNSTILE_SITE_KEY_PROD || import.meta.env.VITE_TURNSTILE_SITE_KEY
-  : "";
-let turnstileApiPromise;
-
 async function readFunctionError(error) {
   const response = error?.context;
   if (!response || typeof response.clone !== "function") return null;
@@ -34,58 +23,6 @@ async function readFunctionError(error) {
   } catch {
     return null;
   }
-}
-
-function loadTurnstileApi() {
-  if (window.turnstile) return Promise.resolve(window.turnstile);
-  if (turnstileApiPromise) return turnstileApiPromise;
-
-  turnstileApiPromise = new Promise((resolve, reject) => {
-    let script = document.querySelector('script[data-turnstile-api="true"]');
-    if (script?.dataset.loaded === "true") {
-      script.remove();
-      script = null;
-    }
-    if (!script) {
-      script = document.createElement("script");
-      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-      script.async = true;
-      script.defer = true;
-      script.dataset.turnstileApi = "true";
-    }
-
-    let timeoutId;
-    const cleanup = () => {
-      window.clearTimeout(timeoutId);
-      script.removeEventListener("load", handleLoad);
-      script.removeEventListener("error", handleError);
-    };
-    const handleLoad = () => {
-      cleanup();
-      if (window.turnstile) {
-        script.dataset.loaded = "true";
-        resolve(window.turnstile);
-      } else {
-        script.remove();
-        reject(new Error("Turnstile API did not initialize."));
-      }
-    };
-    const handleError = () => {
-      cleanup();
-      script.remove();
-      reject(new Error("Turnstile API failed to load."));
-    };
-
-    script.addEventListener("load", handleLoad, { once: true });
-    script.addEventListener("error", handleError, { once: true });
-    timeoutId = window.setTimeout(handleError, 20000);
-    if (!script.isConnected) document.head.appendChild(script);
-  }).catch((error) => {
-    turnstileApiPromise = null;
-    throw error;
-  });
-
-  return turnstileApiPromise;
 }
 
 const photos = [
@@ -189,8 +126,6 @@ function SectionHeading({ eyebrow, title, copy, light = false }) {
 }
 
 function BookingModal({ open, onClose, services, initialService, servicesReady, servicesError }) {
-  const captchaContainer = useRef(null);
-  const captchaWidget = useRef(null);
   const submitLock = useRef(false);
   const bookingRequestId = useRef("");
   const [form, setForm] = useState({ name: "", phone: "", email: "", service: "", date: "", time: "", notes: "" });
@@ -199,10 +134,6 @@ function BookingModal({ open, onClose, services, initialService, servicesReady, 
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
-  const [captchaToken, setCaptchaToken] = useState("");
-  const [captchaStatus, setCaptchaStatus] = useState("idle");
-  const [captchaErrorMessage, setCaptchaErrorMessage] = useState("");
-  const [captchaRetry, setCaptchaRetry] = useState(0);
   const today = johannesburgToday();
 
   useEffect(() => {
@@ -295,145 +226,17 @@ function BookingModal({ open, onClose, services, initialService, servicesReady, 
     };
   }, [open, form.date, form.service, services, servicesReady, servicesError]);
 
-  useEffect(() => {
-    if (!open || !requiresTurnstile || !turnstileSiteKey || !captchaContainer.current) return;
-    let active = true;
-    setCaptchaToken("");
-    setCaptchaStatus("loading");
-    setCaptchaErrorMessage("");
-
-    const renderWidget = (turnstile) => {
-      if (!active || !captchaContainer.current || captchaWidget.current !== null) return;
-      try {
-        captchaWidget.current = turnstile.render(captchaContainer.current, {
-          sitekey: turnstileSiteKey,
-          action: "booking",
-          retry: "never",
-          "refresh-expired": "manual",
-          "refresh-timeout": "manual",
-          callback: (token) => {
-            if (!active || typeof token !== "string" || !token) return;
-            setCaptchaToken(token);
-            setCaptchaStatus("verified");
-            setCaptchaErrorMessage("");
-          },
-          "expired-callback": () => {
-            if (!active) return;
-            setCaptchaToken("");
-            setCaptchaStatus("expired");
-            setCaptchaErrorMessage("");
-            try {
-              if (captchaWidget.current !== null) turnstile.reset(captchaWidget.current);
-            } catch {
-              setCaptchaStatus("error");
-              setCaptchaErrorMessage("Verification expired and could not reset. Retry the security check.");
-            }
-          },
-          "timeout-callback": () => {
-            if (!active) return;
-            setCaptchaToken("");
-            setCaptchaStatus("expired");
-            setCaptchaErrorMessage("");
-            try {
-              if (captchaWidget.current !== null) turnstile.reset(captchaWidget.current);
-            } catch {
-              setCaptchaStatus("error");
-              setCaptchaErrorMessage("Verification timed out and could not reset. Retry the security check.");
-            }
-          },
-          "error-callback": (errorCode) => {
-            if (!active) return;
-            setCaptchaToken("");
-            setCaptchaStatus("error");
-            const code = String(errorCode ?? "");
-            if (code === "110200") {
-              setCaptchaErrorMessage("This hostname is not allowed by the Turnstile widget. Add localhost to its Hostname Management list.");
-            } else if (code === "200500") {
-              setCaptchaErrorMessage("Cloudflare's challenge could not load. Check DNS or network access to challenges.cloudflare.com.");
-            } else if (code === "110100" || code === "110110") {
-              setCaptchaErrorMessage("The Turnstile site key is invalid or unknown. Check the key in Cloudflare.");
-            } else {
-              setCaptchaErrorMessage("Turnstile reported an error. Check the widget configuration and retry.");
-            }
-          },
-        });
-        setCaptchaStatus("ready");
-      } catch {
-        setCaptchaStatus("error");
-        setCaptchaErrorMessage("The Turnstile widget could not render. Check the site key and hostname configuration.");
-      }
-    };
-
-    loadTurnstileApi()
-      .then(renderWidget)
-      .catch(() => {
-        if (active) {
-          setCaptchaStatus("error");
-          setCaptchaErrorMessage("The Turnstile script could not load. Check network access to challenges.cloudflare.com.");
-        }
-      });
-
-    return () => {
-      active = false;
-      if (captchaWidget.current !== null) {
-        const widget = captchaWidget.current;
-        captchaWidget.current = null;
-        try {
-          if (window.turnstile) window.turnstile.remove(widget);
-        } catch {
-          console.error("Could not remove the Turnstile widget.");
-        }
-      }
-      setCaptchaToken("");
-      setCaptchaStatus("idle");
-      setCaptchaErrorMessage("");
-    };
-  }, [open, captchaRetry]);
 
   if (!open) return null;
   const selectedService = services.find((service) => service.id === form.service);
   const selectedServiceHasDuration = Number.isInteger(Number(selectedService?.duration)) && Number(selectedService?.duration) > 0;
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  const resetCaptcha = () => {
-    setCaptchaToken("");
-    if (captchaWidget.current === null || !window.turnstile) {
-      setCaptchaStatus("error");
-      setCaptchaErrorMessage("The verification widget is unavailable. Retry the security check.");
-      return;
-    }
-    try {
-      window.turnstile.reset(captchaWidget.current);
-      setCaptchaStatus("ready");
-      setCaptchaErrorMessage("");
-    } catch {
-      setCaptchaStatus("error");
-      setCaptchaErrorMessage("The verification widget could not reset. Retry the security check.");
-    }
-  };
-  const retryCaptcha = () => {
-    setMessage("");
-    setCaptchaErrorMessage("");
-    if (captchaWidget.current !== null && window.turnstile) {
-      try {
-        window.turnstile.reset(captchaWidget.current);
-        setCaptchaToken("");
-        setCaptchaStatus("ready");
-        return;
-      } catch {
-        setCaptchaStatus("error");
-        setCaptchaErrorMessage("The verification widget could not reset. Reload the challenge and retry.");
-      }
-    }
-    setCaptchaToken("");
-    setCaptchaRetry((attempt) => attempt + 1);
-  };
   const submit = async (event) => {
     event.preventDefault();
     if (submitLock.current) return;
     submitLock.current = true;
     setBusy(true);
     setMessage("");
-    let verificationSubmitted = false;
     try {
       if (!form.service || !form.time || !form.date) {
         setMessage("Choose a service, date and available time to continue.");
@@ -447,11 +250,6 @@ function BookingModal({ open, onClose, services, initialService, servicesReady, 
         setMessage("Preview mode: connect Supabase to save this booking and load real availability.");
         return;
       }
-      if (requiresTurnstile && (!turnstileSiteKey || !captchaToken)) {
-        setMessage(!turnstileSiteKey ? "Booking verification is not configured yet." : "Complete the verification before continuing.");
-        return;
-      }
-      verificationSubmitted = requiresTurnstile;
       const { data, error } = await supabase.functions.invoke("book-appointment", {
         body: {
           action: "book",
@@ -462,7 +260,6 @@ function BookingModal({ open, onClose, services, initialService, servicesReady, 
           date: form.date,
           time: form.time,
           notes: form.notes,
-          ...(requiresTurnstile ? { captchaToken } : {}),
           bookingRequestId: bookingRequestId.current,
         },
       });
@@ -482,7 +279,6 @@ function BookingModal({ open, onClose, services, initialService, servicesReady, 
     } catch {
       setMessage("We couldn't send your request. Please check your connection and try again.");
     } finally {
-      if (verificationSubmitted) resetCaptcha();
       setBusy(false);
       submitLock.current = false;
     }
@@ -523,19 +319,8 @@ function BookingModal({ open, onClose, services, initialService, servicesReady, 
           </div>
           {form.service && form.date && !availabilityLoading && available.length === 0 && !message && <p className="form-message" role="status">No starting times are available for this service on that date. Please choose another date.</p>}
           <label>Anything we should know? <span className="optional">OPTIONAL</span><textarea rows="2" maxLength="500" value={form.notes} onChange={(e) => update("notes", e.target.value)} placeholder="Your preferred style, details for your barber..." /></label>
-          {requiresTurnstile && (turnstileSiteKey ? <>
-            <div className="turnstile-widget" ref={captchaContainer} />
-            {captchaStatus === "loading" && <p className="verification-status" role="status">Loading secure verification...</p>}
-            {captchaStatus === "ready" && <p className="verification-status" role="status">Complete the security check to request an appointment.</p>}
-            {captchaStatus === "verified" && <p className="verification-status" role="status">Verification complete. You can submit your request.</p>}
-            {captchaStatus === "expired" && <p className="form-message" role="alert">Verification expired. Please complete it again.</p>}
-            {captchaStatus === "error" && <div className="verification-error">
-              <p className="form-message" role="alert">{captchaErrorMessage || "Verification could not load or complete. Check your connection and retry."}</p>
-              <button type="button" className="verification-retry" onClick={retryCaptcha}>Retry verification</button>
-            </div>}
-          </> : <p className="form-message" role="alert">Booking verification is not configured yet.</p>)}
           {message && <p className="form-message" role="alert">{message}</p>}
-          <Button type="submit" disabled={busy || (requiresTurnstile && !captchaToken)}>{busy ? "Sending request..." : "Request appointment"}<ArrowRight size={16} /></Button>
+          <Button type="submit" disabled={busy}>{busy ? "Sending request..." : "Request appointment"}<ArrowRight size={16} /></Button>
           <small className="form-footnote"><ShieldCheck size={14} /> Your details are only shared with the barber.</small>
         </form>
       </>}

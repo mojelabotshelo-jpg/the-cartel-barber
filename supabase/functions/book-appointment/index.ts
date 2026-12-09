@@ -1,6 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const developmentSupabaseUrl = "https://rapfqwugasrfdbkonoda.supabase.co";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -54,57 +53,6 @@ function appointmentTimeHasPassed(date: string, time: string, now = johannesburg
   return date < now.date || (date === now.date && time <= now.time);
 }
 
-async function verifyTurnstile(
-  token: string,
-  secret: string,
-  expectedHostname: string,
-  allowTestKeys: boolean,
-): Promise<"valid" | "invalid" | "unavailable"> {
-  let response: Response;
-  try {
-    response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ secret, response: token }),
-      signal: AbortSignal.timeout(10000),
-    });
-  } catch (error) {
-    const errorName = error instanceof Error || error instanceof DOMException ? error.name : "";
-    const category = errorName === "TimeoutError" || errorName === "AbortError" ? "timeout" : "network";
-    console.error("Turnstile verification request failed.", { category });
-    return "unavailable";
-  }
-  console.info("Turnstile Siteverify HTTP response.", { status: response.status });
-
-  let result: { success?: boolean; action?: string; hostname?: string; "error-codes"?: unknown };
-  try {
-    result = await response.json();
-  } catch {
-    console.error("Turnstile Siteverify response could not be parsed as JSON.");
-    return "unavailable";
-  }
-  const errorCodes = Array.isArray(result["error-codes"])
-    ? result["error-codes"]
-      .filter((code): code is string => typeof code === "string" && /^[a-z0-9-]{1,64}$/i.test(code))
-      .slice(0, 10)
-    : [];
-  console.info("Turnstile Siteverify result.", {
-    success: typeof result.success === "boolean" ? result.success : null,
-    "error-codes": errorCodes,
-  });
-  if (!response.ok) return "unavailable";
-
-  const hostname = result.hostname?.toLowerCase().replace(/\.$/, "");
-  const expected = expectedHostname.toLowerCase().replace(/\.$/, "");
-  const isOfficialTestResponse = allowTestKeys
-    && expected === "example.com"
-    && hostname === "example.com"
-    && result.action === undefined;
-  return result.success === true && (isOfficialTestResponse || (result.action === "booking" && hostname === expected))
-    ? "valid"
-    : "invalid";
-}
-
 function basicAuthToken(accountSid: string, accountToken: string) {
   const bytes = new TextEncoder().encode(`${accountSid}:${accountToken}`);
   let binary = "";
@@ -112,6 +60,28 @@ function basicAuthToken(accountSid: string, accountToken: string) {
   return btoa(binary);
 }
 
+async function hmacRateLimitIdentity(
+  secret: string,
+  type: "phone" | "email",
+  value: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${type}:${value}`),
+  );
+  return Array.from(
+    new Uint8Array(signature),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
 async function notifyBarber(
   database: ReturnType<typeof createClient>,
   appointment: Record<string, string>,
@@ -252,8 +222,6 @@ Deno.serve(async (request) => {
     return reply({ error: "The request body must be a JSON object." }, 400);
   }
   const input = body as Record<string, unknown>;
-  // Use only the server-provided project URL; client headers cannot enable this bypass.
-  const isDevelopmentProject = Deno.env.get("SUPABASE_URL") === developmentSupabaseUrl;
   const date = input.date;
   if (!validDate(date)) return reply({ error: "Choose a valid appointment date." }, 400);
   const day = new Date(`${date}T12:00:00Z`).getUTCDay();
@@ -300,7 +268,6 @@ Deno.serve(async (request) => {
       || typeof input.phone !== "string"
       || typeof input.email !== "string"
       || (input.notes !== undefined && typeof input.notes !== "string")
-      || (!isDevelopmentProject && typeof input.captchaToken !== "string")
       || typeof input.bookingRequestId !== "string"
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.bookingRequestId)) {
     return reply({ error: "Booking details have an invalid format." }, 400);
@@ -325,22 +292,49 @@ Deno.serve(async (request) => {
   if (notes.length > 500) return reply({ error: "Notes must be 500 characters or fewer." }, 400);
   if (day === 1) return reply({ error: "The studio is closed on Mondays." }, 400);
 
-  if (!isDevelopmentProject) {
-    const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY");
-    const expectedHostname = Deno.env.get("TURNSTILE_EXPECTED_HOSTNAME");
-    const allowTestKeys = Deno.env.get("TURNSTILE_ALLOW_TEST_KEYS") === "true";
-    const captchaToken = typeof input.captchaToken === "string" ? input.captchaToken.trim() : "";
-    if (!turnstileSecret || !expectedHostname) return reply({ error: "Booking verification is not configured." }, 503);
-    if (!captchaToken || captchaToken.length > 2048) return reply({ error: "Complete the verification before continuing." }, 400);
-    const captchaResult = await verifyTurnstile(captchaToken, turnstileSecret, expectedHostname, allowTestKeys);
-    if (captchaResult === "unavailable") return reply({ error: "Booking verification is temporarily unavailable." }, 503);
-    if (captchaResult === "invalid") return reply({ error: "Verification failed. Please try again." }, 403);
-  }
-
   const url = Deno.env.get("SUPABASE_URL");
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !serviceKey) return reply({ error: "Booking service is not configured." }, 503);
   const database = createClient(url, serviceKey, { auth: { persistSession: false } });
+  const rateLimitSecret = Deno.env.get("BOOKING_RATE_LIMIT_SECRET");
+  if (!rateLimitSecret || rateLimitSecret.length < 32) {
+    return reply({ error: "Booking protection is not configured." }, 503);
+  }
+
+  let phoneHash: string;
+  let emailHash: string;
+
+  try {
+    [phoneHash, emailHash] = await Promise.all([
+      hmacRateLimitIdentity(rateLimitSecret, "phone", phone.replace(/\D/g, "")),
+      hmacRateLimitIdentity(rateLimitSecret, "email", email),
+    ]);
+  } catch {
+    console.error("Booking rate-limit hashing failed.");
+    return reply({ error: "Booking protection is temporarily unavailable." }, 503);
+  }
+
+  const { data: allowed, error: rateLimitError } = await database.rpc(
+    "consume_booking_rate_limit",
+    {
+      p_phone_hash: phoneHash,
+      p_email_hash: emailHash,
+      p_max_attempts: 5,
+      p_window_seconds: 3600,
+    },
+  );
+
+  if (rateLimitError) {
+    console.error("Booking rate-limit check failed.", rateLimitError.code);
+    return reply({ error: "Booking protection is temporarily unavailable." }, 503);
+  }
+
+  if (allowed !== true) {
+    return reply(
+      { error: "Too many booking attempts. Please try again later." },
+      429,
+    );
+  }
   const { data: appointment, error: bookingError } = await database.rpc("create_barber_booking", {
     p_full_name: fullName,
     p_phone: phone,
