@@ -645,7 +645,7 @@ export default function AdminDashboard({ onClose, setPublicServices }) {
       <button className="ba-back-link" onClick={onClose}><ChevronLeft size={17} /> Back to The Cartel Barber</button>
       <form className="ba-auth-card" onSubmit={handleLogin}>
         <BrandMark />
-        <span className="ba-eyebrow">THE BARBERâ€™S DESK</span>
+        <span className="ba-eyebrow">THE CARTEL BARBER STUDIO</span>
         <h1>Welcome back.</h1>
         <p>Sign in with your authorised salon administrator account.</p>
         <label>Email address<input type="email" autoComplete="username" required value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} /></label>
